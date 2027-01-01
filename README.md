@@ -2,7 +2,7 @@ EA has not endorsed and does not support this product.
 
 # Enlarged pictures for Command & Conquer Generals and Zero Hour
 
-The pictures of the two games, two or four times as large along each side: vehicles, aircraft, buildings, ground, roads, water, trees, effects and windows. Soldiers are not among them: their pictures are so small that a net makes them worse, not better. [generals-ts](https://github.com/discordwell/generals-ts), which runs the games in a browser from the player's own files, shows them when its graphics are set to "Upscaled". It fetches from here what a battle needs.
+The pictures of the two games, two or four times as large along each side: vehicles, aircraft, buildings, ground, roads, water, trees, effects and windows. Soldiers are not among them: their pictures are so small that a net makes them worse, not better. **Generals Unlimited** and **Zero Hour Unlimited** ([generals-ts](https://github.com/discordwell/generals-ts)), which run the games in a browser from the player's own files, show them when their graphics are set to "Upscaled". They fetch from here what a battle needs.
 
 - **The games are still needed.** Nothing here plays by itself. There is no music, no voice, no film, no map, no text and no model of the games here, and no picture as it was in them.
 - **Free of charge,** without advertisement, and nothing can be paid for.
