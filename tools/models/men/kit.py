@@ -56,7 +56,8 @@ FLIP = np.diag([1., -1, 1, 1])
 AWAY = np.eye(4); AWAY[1, 3] = -9                # what he holds is painted away from the hand, so that neither throws a shade on the other
 class Part:
     """net: (rows, cols, 3). loop: the columns close to a ring. space: a bone in whose own space the net lies (what he holds), or None: the man at rest. both: also on his right side, mirrored, with the same picture.
-    like: another part whose piece of the picture it takes. bones: f(points) -> {bone: weight}, of the left side. paint: f(Canvas). fine: points of the picture for a length, against the others. only: shown with this choice alone, such as 'a:1' (docs/men.md)."""
+    like: another part whose piece of the picture it takes. shift, twins: pack_rects. bones: f(points) -> {bone: weight}, of the left side. paint: f(Canvas). fine: points of the picture for a length, against the others. only: shown with this choice alone, such as 'a:1' (docs/men.md)."""
+    shift, twins = (0, 0), ()
     def __init__(s, name, net, bones, paint, loop=True, flat=1, space=None, both=False, fine=1., point=True, only=None, inside=None, like=None):
         s.name, s.net, s.loop, s.flat, s.bones, s.paint, s.fine, s.point, s.only, s.space, s.like = name, np.asarray(net, float), loop, flat, bones, paint, fine, point, only, space, like
         rest = REST[space] if space else np.eye(4)
@@ -66,9 +67,9 @@ class Part:
         m = V(*inside) if inside is not None else G.mean(1, keepdims=True) if loop else np.concatenate([G[0], G[-1], G[:, 0], G[:, -1]]).mean(0)
         s.sign = 1. if ((G - m) * normals(G, loop)).sum() > 0 else -1.
     def at(s, u, v): return curve(s.kv, curve(s.ku, s.net, u, False, s.flat).transpose(1, 0, 2), v, s.loop, s.flat).transpose(1, 0, 2)
-    def uv(s, q):
-        """Picture coordinates of (u, v) inside the part's own rectangle."""
-        x0, y0, h, w, rot = s.rect; i, j = y0 + .5, x0 + .5; a, b = (q[:, 1], q[:, 0]) if rot else (q[:, 0], q[:, 1]); H, W = (w, h) if rot else (h, w)
+    def uv(s, q, moved=True):
+        """Picture coordinates of (u, v) inside the part's own rectangle. moved = False: inside that of its first twin, to the last bit the same for all of them."""
+        x0, y0, h, w, rot = s.rect; x0, y0 = (x0, y0) if moved else (x0 - s.shift[0], y0 - s.shift[1]); i, j = y0 + .5, x0 + .5; a, b = (q[:, 1], q[:, 0]) if rot else (q[:, 0], q[:, 1]); H, W = (w, h) if rot else (h, w)
         return np.stack([(j + b * (W - 1)) / SIZE, (i + a * (H - 1)) / SIZE], 1)
     def near(s, p):
         """Point and normal of the surface nearest to p."""
@@ -163,39 +164,55 @@ class Canvas:
         if rough is not None: c.rough = c.rough + (rough - c.rough) * m
     def normal(c): D = c.P + c.N * c.H[..., None]; n = normals(D[:, :-1], True) if c.p.loop else normals(D, False); n = np.concatenate([n, n[:, :1]], 1) if c.p.loop else n; return n * np.sign((n * c.N).sum(-1, keepdims=True))
 
+def of_one_form(ps):
+    """Parts that are the same to the last bit but for their paint, one in each of several choices of a letter: [{choice: part}]. Everything else stands there alone."""
+    out = {}
+    for p in ps:
+        key = p.name
+        if ':' in (p.only or ''):
+            p.rect = 0, 0, 2, 2, 0; q = Mesh([p]).pieces()[0]; form = p.only[0], q.shape, q.uv.tobytes(), bool(p.like); key = *form, sum(f[:4] == form and p.only in had for f, had in out.items() if len(f) == 5)
+        out.setdefault(key, {})[p.only] = p
+    return list(out.values())
+
+GRID = 4          # pieces of the picture begin at every fourth point, and so do their shifts: in the next two smaller pictures as well a shift goes by whole points
 def pack_rects(ps):
-    """Largest common scale at which all rectangles fit the picture (free-rectangle packing)."""
-    alike = [p for p in ps if p.like]; ps = [p for p in ps if not p.like]
-    def fit(k):
-        R = []
-        for p in ps: h, w = [max(8, int(round(x * k * p.fine)) + 1) + 2 * PAD for x in (p.lu, p.lv)]; R.append((p, h, w))
-        free = [(0, 0, SIZE, SIZE)]; out = {}
-        for p, h, w in sorted(R, key=lambda r: -max(r[1], r[2]) * 1000 - r[1]):
-            best = None
-            for fx, fy, fw, fh in free:
-                for rot, (a, b) in enumerate([(w, h), (h, w)]):
-                    if a <= fw and b <= fh:
-                        q = (min(fw - a, fh - b), fy, fx, rot, a, b)
-                        if best is None or q < best: best = q
-            if best is None: return None
-            _, y, x, rot, a, b = best; out[p.name] = (x + PAD, y + PAD, h - 2 * PAD, w - 2 * PAD, rot); new = []
-            for fx, fy, fw, fh in free:
-                if x >= fx + fw or x + a <= fx or y >= fy + fh or y + b <= fy: new.append((fx, fy, fw, fh)); continue
-                if x > fx: new.append((fx, fy, x - fx, fh))
-                if x + a < fx + fw: new.append((x + a, fy, fx + fw - x - a, fh))
-                if y > fy: new.append((fx, fy, fw, y - fy))
-                if y + b < fy + fh: new.append((fx, y + b, fw, fy + fh - y - b))
-            free = [f for i, f in enumerate(new) if not any(j != i and g[0] <= f[0] and g[1] <= f[1] and g[0] + g[2] >= f[0] + f[2] and g[1] + g[3] >= f[1] + f[3] and (g != f or j < i) for j, g in enumerate(new))]
+    """Gives each part its piece of the picture, all at the largest scale at which they fit. What several choices have in common but for the paint (`twins`: these choices) lies for each of them in the same order, moved as one (`shift`, in points, against the first of them): so in the file one mesh does for all of them."""
+    names = [p.name for p in ps if not p.like]; assert len(set(names)) == len(names), sorted(n for n in names if names.count(n) > 1)
+    forms = of_one_form(ps); units = [u for u in forms if not next(iter(u.values())).like]; N = SIZE // GRID; lots = np.random.default_rng(1).normal(0, .25, (32, len(units))); lots[0] = 0; heaps = {}
+    for i, u in enumerate(units): heaps.setdefault(tuple(u) if len(u) > 1 else i, []).append(i)
+    def sizes(k): return [[-(-(max(8, int(round(x * k * max(p.fine for p in u.values())))) + 1 + 2 * PAD) // GRID) for x in (q.lu, q.lv)] for u in units for q in [next(iter(u.values()))]]
+    def fit(size, lot):
+        """Forms of several choices first, each heap for its first choice and then the same again for the others; always to where it touches most of what is there. Out: where each part lies, (x, y, height, width, turned) in the picture, and its shift."""
+        full = np.ones((N + 2, N + 2), int); full[1:-1, 1:-1] = 0; out = {}; order = lambda i: -max(size[i]) * np.exp(lot[i])
+        def touches(h, w, y=0, x=0):
+            """For a piece that lies at y, x, moved by -N to N both ways: how much of its border would touch something there, and less than 0 where it cannot lie."""
+            n, m = N - h + 1, N - w + 1; S = np.zeros((N + 3, N + 3), int); S[1:, 1:] = full.cumsum(0).cumsum(1); within = lambda a, b, c, d: S[b:b + n, d:d + m] - S[a:a + n, d:d + m] - S[b:b + n, c:c + m] + S[a:a + n, c:c + m]
+            touch = within(0, 1, 1, w + 1) + within(h + 1, h + 2, 1, w + 1) + within(1, h + 1, 0, 1) + within(1, h + 1, w + 1, w + 2); out = np.full((2 * N, 2 * N), -99.)
+            out[N - y:N - y + n, N - x:N - x + m] = np.where(within(1, h + 1, 1, w + 1) == 0, touch / (2 * (h + w)) - (np.arange(n)[:, None] + np.arange(m)) * 1e-6, -99); return out
+        def best(V): at = np.unravel_index(V.argmax(), V.shape); return V[at], int(at[0]) - N, int(at[1]) - N
+        def lay(i, c, y, x, h, w, turned_, shift): full[1 + y:1 + y + h, 1 + x:1 + x + w] = 1; out[units[i][c].name] = (x * GRID + PAD, y * GRID + PAD, size[i][0] * GRID - 2 * PAD, size[i][1] * GRID - 2 * PAD, turned_), (shift[1] * GRID, shift[0] * GRID)
+        for heap in sorted(heaps.values(), key=lambda g: (len(units[g[0]]) < 2, min(map(order, g)))):
+            first, *others = units[heap[0]]; laid = []
+            for i in sorted(heap, key=order):
+                touch, y, x, h, w, turned_ = max((*best(touches(h, w)), h, w, t) for t, (h, w) in enumerate((size[i], size[i][::-1])) if max(h, w) <= N)
+                if touch < 0: return None
+                laid.append((i, y, x, h, w, turned_)); lay(i, first, y, x, h, w, turned_, (0, 0))
+            for c in others:
+                touch, dy, dx = best(sum(touches(h, w, y, x) for _, y, x, h, w, _ in laid))
+                if touch < 0: return None
+                for i, y, x, *q in laid: lay(i, c, y + dy, x + dx, *q, (dy, dx))
         return out
-    names = [p.name for p in ps]; assert len(set(names)) == len(names), sorted(n for n in names if names.count(n) > 1)
-    lo, hi = 10., 140.
-    for _ in range(11):
-        m = (lo + hi) / 2; r = fit(m)
-        if r: lo, best = m, r
-        else: hi = m
-    for p in ps: p.rect = best[p.name]
-    for p in alike: p.rect = best[p.like]
-    print(f'picture: {lo:.0f} points a unit')
+    lo, hi = 1., 500.
+    for _ in range(20): k = (lo + hi) / 2; lo, hi = (k, hi) if sum(len(u) * h * w for u, (h, w) in zip(units, sizes(k))) <= N * N else (lo, k)
+    for k in lo * .99 ** np.arange(300):
+        laid = next(filter(None, (fit(sizes(k), lot) for lot in lots)), None)
+        if laid: break
+    for u in forms:
+        for p in u.values(): p.rect, p.shift = laid[p.like or p.name]; p.twins = tuple(u) if len(u) > 1 else ()
+    of = {p.name: p for p in ps}
+    for p in ps:
+        if p.twins != of[p.like or p.name].twins: p.shift, p.twins = (0, 0), ()
+    print(f'picture: {k:.0f} points a unit')
 
 def blender_mesh(name, co, faces, uv=None, normal=None):
     """Triangles or quads; uv and normal for each corner of `co`."""
@@ -333,7 +350,7 @@ def plain(colour, rough=.9): return lambda c: c.lay(c.all, colour, rough)
 class Mesh:
     """Corners at rest with normals, picture coordinates and weights for all bones; triangles."""
     def __init__(m, ps):
-        co, tri, nor, uvs, wts, m.count, m.runs = [], [], [], [], [], {}, []
+        co, tri, nor, uvs, flat, wts, m.count, m.runs, m.parts = [], [], [], [], [], [], {}, [], ps
         for p in ps:
             m.runs.append((sum(map(len, co)), sum(map(len, tri))))          # where the corners and the triangles of each part begin
             net, u, v = p.net, p.ku, p.kv; fine = p.at(np.linspace(0, 1, 161), np.linspace(0, 1, 160, endpoint=not p.loop)); N = normals(fine, p.loop) * p.sign
@@ -358,15 +375,15 @@ class Mesh:
             use, F = np.unique(F, return_inverse=True); F = F.reshape(-1, 3); Pn, Nn, UV = Pn[use], Nn[use], UV.reshape(-1, 2)[use]
             for _, rest, side in p.places:
                 base = sum(len(x) for x in co); W = {k.replace('_l', side): np.broadcast_to(x, len(Pn)) for k, x in p.bones(Pn).items()}
-                co.append(move(rest, Pn)); nor.append(unit(Nn @ rest[:3, :3].T)); tri.append((F[:, ::-1] if np.linalg.det(rest[:3, :3]) < 0 else F) + base); uvs.append(p.uv(UV)); wts.append((base, W))
+                co.append(move(rest, Pn)); nor.append(unit(Nn @ rest[:3, :3].T)); tri.append((F[:, ::-1] if np.linalg.det(rest[:3, :3]) < 0 else F) + base); uvs.append(p.uv(UV)); flat.append(p.uv(UV, moved=False)); wts.append((base, W))
             m.count[p.name] = len(F) * len(p.places)
-        m.co, m.tri, m.normal, m.uv = map(np.concatenate, (co, tri, nor, uvs)); full = np.zeros((len(m.co), len(NAMES)))
+        m.co, m.tri, m.normal, m.uv, m.flat = map(np.concatenate, (co, tri, nor, uvs, flat)); full = np.zeros((len(m.co), len(NAMES)))
         for base, W in wts:
             for k, x in W.items(): full[base:base + len(x), NAMES.index(k)] += x
         cut = np.sort(full, 1)[:, -4][:, None]; full = np.where((full >= cut) & (full > .01), full, 0); m.weight = full / full.sum(1, keepdims=True)          # four bones at most
     def pieces(m):
-        """Each part by itself."""
-        ends = m.runs[1:] + [(len(m.co), len(m.tri))]; return [Piece(m.co[a:c], m.tri[b:d] - a, m.normal[a:c], m.uv[a:c], m.weight[a:c]) for (a, b), (c, d) in zip(m.runs, ends)]
+        """Each part by itself, its places in the picture as its first twin has them."""
+        ends = m.runs[1:] + [(len(m.co), len(m.tri))]; return [Piece(m.co[a:c], m.tri[b:d] - a, m.normal[a:c], m.flat[a:c], m.weight[a:c]) for (a, b), (c, d) in zip(m.runs, ends)]
     def posed(m, pose):
         """Places and normals when the bones stand as `pose` says: {bone: matrix}"""
         D = np.array([pose[n] @ inv(REST[n]) for n in NAMES]); M = np.einsum('vb,bij->vij', m.weight, D); return np.einsum('vij,vj->vi', M[:, :3, :3], m.co) + M[:, :3, 3], unit(np.einsum('vij,vj->vi', M[:, :3, :3], m.normal))
@@ -392,16 +409,17 @@ def write_glb(path, meshes, colour, rough, material, extras=None):
         node = dict(name=n, translation=[round(float(x), 6) + 0. for x in M[:3, 3]], rotation=[round(float(x), 7) + 0. for x in q]); kids = [NAMES.index(k) for k in NAMES if PARENT[k] == n]
         if kids: node['children'] = kids
         nodes.append(node)
-    skin = dict(joints=list(range(len(NAMES))), skeleton=0, inverseBindMatrices=put(np.array([inv(world[n]).T.ravel() for n in NAMES]), 'MAT4', '<f4')); made = []
-    pieces = {name: m.pieces() for name, m in meshes.items()}; told = [p.shape for all_ in pieces.values() for p in all_ if len(p.tri) >= 100]          # below that its description in the file is longer than what it saves
-    def primitive(m):
+    skin = dict(joints=list(range(len(NAMES))), skeleton=0, inverseBindMatrices=put(np.array([inv(world[n]).T.ravel() for n in NAMES]), 'MAT4', '<f4')); made, shifts = [], {(0, 0): 0}
+    def primitive(m, shift=(0, 0)):
         order = np.argsort(-m.weight, 1, kind='stable')[:, :4]; w = np.take_along_axis(m.weight, order, 1); b = np.floor(w * 255 + .5).astype(int); b[:, 0] += 255 - b.sum(1)
-        return dict(attributes=dict(POSITION=put(lay(m.co), 'VEC3', '<f4', True), NORMAL=put(lay(m.normal), 'VEC3', '<f4'), TEXCOORD_0=put(np.c_[m.uv[:, 0], 1 - m.uv[:, 1]], 'VEC2', '<f4'), JOINTS_0=put(np.where(b > 0, order, 0), 'VEC4', 'u1'), WEIGHTS_0=put(b, 'VEC4', 'u1', normalized=True)), indices=put(m.tri.ravel(), 'SCALAR', '<u2'), material=0)
-    for name, m in meshes.items():          # a form that two choices share, as one shirt in two cloths, is a piece by itself in both: then smaller.py lays its corners down once, and the second costs its places in the picture
-        alone = [p for p in pieces[name] if told.count(p.shape) < 2]; prims = [primitive(p) for p in ([m] if len(alone) == len(pieces[name]) else ([Piece.of(alone)] if alone else []) + [p for p in pieces[name] if told.count(p.shape) > 1])]
+        return dict(attributes=dict(POSITION=put(lay(m.co), 'VEC3', '<f4', True), NORMAL=put(lay(m.normal), 'VEC3', '<f4'), TEXCOORD_0=put(np.c_[m.uv[:, 0], 1 - m.uv[:, 1]], 'VEC2', '<f4'), JOINTS_0=put(np.where(b > 0, order, 0), 'VEC4', 'u1'), WEIGHTS_0=put(b, 'VEC4', 'u1', normalized=True)), indices=put(m.tri.ravel(), 'SCALAR', '<u2'), material=shifts.setdefault(shift, len(shifts)))
+    for name, m in meshes.items():          # what several choices have in common but for the paint is a piece by itself in each, and the same numbers stand in all of them: smaller.py lays them down once. Its material says where in the picture the paint of this one lies
+        alike = {}
+        for p, q in zip(m.parts, m.pieces()) if any(p.twins for p in m.parts) else (): alike.setdefault((p.twins, p.shift), []).append(q)
+        prims = [primitive(Piece.of(alike[k]), k[1]) for k in sorted(alike, key=lambda k: len(k[0]))] or [primitive(m)]
         made.append(dict(name=name, primitives=prims)); nodes.append(dict(name=name, mesh=len(made) - 1, skin=0))
-    kind, paint = webp(colour); images = [dict(name=f'{material}-colour', mimeType=kind, bufferView=store(paint), extras=dict(quality=QUALITY)), dict(name=f'{material}-rough', mimeType='image/png', bufferView=store(png(rough)))]
-    json_ = dict(asset=dict(version='2.0', generator='tools/models/men'), scene=0, scenes=[dict(nodes=[0] + list(range(len(NAMES), len(nodes))), **(dict(extras=extras) if extras else {}))], nodes=nodes, skins=[skin], meshes=made, materials=[dict(name=f'{material}_army', doubleSided=True, pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicRoughnessTexture=dict(index=1), metallicFactor=0))],
-                 textures=[dict(source=0) if kind == 'image/png' else dict(extensions=dict(EXT_texture_webp=dict(source=0))), dict(source=1)], **(dict(extensionsUsed=['EXT_texture_webp'], extensionsRequired=['EXT_texture_webp']) if kind == 'image/webp' else {}), images=images, accessors=acc, bufferViews=views, buffers=[dict(byteLength=len(out))])
+    kind, paint = webp(colour); webp_ = ['EXT_texture_webp'] * (kind == 'image/webp'); images = [dict(name=f'{material}-colour', mimeType=kind, bufferView=store(paint), extras=dict(quality=QUALITY)), dict(name=f'{material}-rough', mimeType='image/png', bufferView=store(png(rough)))]
+    json_ = dict(asset=dict(version='2.0', generator='tools/models/men'), scene=0, scenes=[dict(nodes=[0] + list(range(len(NAMES), len(nodes))), **(dict(extras=extras) if extras else {}))], nodes=nodes, skins=[skin], meshes=made, materials=[dict(name=f'{material}_army', doubleSided=True, pbrMetallicRoughness=dict(baseColorTexture=dict(index=0, **moved), metallicRoughnessTexture=dict(index=1, **moved), metallicFactor=0)) for x, y in shifts for moved in [dict(extensions=dict(KHR_texture_transform=dict(offset=[x / SIZE, -y / SIZE]))) if x or y else {}]],
+                 textures=[dict(source=0) if kind == 'image/png' else dict(extensions=dict(EXT_texture_webp=dict(source=0))), dict(source=1)], **{k: v for k, v in (('extensionsUsed', webp_ + ['KHR_texture_transform'] * (len(shifts) > 1)), ('extensionsRequired', webp_)) if v}, images=images, accessors=acc, bufferViews=views, buffers=[dict(byteLength=len(out))])
     j = json.dumps(json_, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4)
     with open(path, 'wb') as f: f.write(struct.pack('<4sII', b'glTF', 2, len(j) + len(out) + 28) + struct.pack('<I4s', len(j), b'JSON') + j + struct.pack('<I4s', len(out), b'BIN\0') + bytes(out))
