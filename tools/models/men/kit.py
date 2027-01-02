@@ -165,14 +165,15 @@ class Canvas:
     def normal(c): D = c.P + c.N * c.H[..., None]; n = normals(D[:, :-1], True) if c.p.loop else normals(D, False); n = np.concatenate([n, n[:, :1]], 1) if c.p.loop else n; return n * np.sign((n * c.N).sum(-1, keepdims=True))
 
 def of_one_form(ps):
-    """Parts that are the same to the last bit but for their paint, one in each of several choices of a letter: [{choice: part}]. Everything else stands there alone."""
-    out = {}
+    """Parts that are the same but for their paint, one in each of several choices of a letter: [{choice: part}]. Everything else stands there alone. The same to a hair and not to the last bit, since numpy does not always add up in the same order."""
+    out = []
     for p in ps:
-        key = p.name
-        if ':' in (p.only or ''):
-            p.rect = 0, 0, 2, 2, 0; q = Mesh([p]).pieces()[0]; form = p.only[0], q.shape, q.uv.tobytes(), bool(p.like); key = *form, sum(f[:4] == form and p.only in had for f, had in out.items() if len(f) == 5)
-        out.setdefault(key, {})[p.only] = p
-    return list(out.values())
+        q = None
+        if ':' in (p.only or ''): p.rect = 0, 0, SIZE, SIZE, 0; q = Mesh([p]).pieces()[0]
+        twins = next((u for r, like, u in out if r and q and p.only not in u and p.only[0] == next(iter(u))[0] and like == bool(p.like) and np.array_equal(r.tri, q.tri) and all(np.allclose(getattr(r, k), getattr(q, k), 0, 1e-4) for k in ('co', 'normal', 'uv', 'weight'))), None)
+        if twins is None: out.append((q, bool(p.like), {p.only: p}))
+        else: twins[p.only] = p
+    return [u for _, _, u in out]
 
 GRID = 4          # pieces of the picture begin at every fourth point, and so do their shifts: in the next two smaller pictures as well a shift goes by whole points
 def pack_rects(ps):
@@ -389,8 +390,8 @@ class Mesh:
         D = np.array([pose[n] @ inv(REST[n]) for n in NAMES]); M = np.einsum('vb,bij->vij', m.weight, D); return np.einsum('vij,vj->vi', M[:, :3, :3], m.co) + M[:, :3, 3], unit(np.einsum('vij,vj->vi', M[:, :3, :3], m.normal))
 
 class Piece:
-    """Corners and triangles for a file. shape: all of it but the places in the picture."""
-    def __init__(p, co, tri, normal, uv, weight): p.co, p.tri, p.normal, p.uv, p.weight = co, tri, normal, uv, weight; p.shape = b''.join(a.tobytes() for a in (co, tri, normal, weight))
+    """Corners and triangles for a file."""
+    def __init__(p, co, tri, normal, uv, weight): p.co, p.tri, p.normal, p.uv, p.weight = co, tri, normal, uv, weight
     @staticmethod
     def of(all_): first = np.cumsum([0] + [len(p.co) for p in all_]); return Piece(*(np.concatenate([p.tri + n if k == 'tri' else getattr(p, k) for p, n in zip(all_, first)]) for k in ('co', 'tri', 'normal', 'uv', 'weight')))
 def write_glb(path, meshes, colour, rough, material, extras=None):
@@ -409,14 +410,17 @@ def write_glb(path, meshes, colour, rough, material, extras=None):
         node = dict(name=n, translation=[round(float(x), 6) + 0. for x in M[:3, 3]], rotation=[round(float(x), 7) + 0. for x in q]); kids = [NAMES.index(k) for k in NAMES if PARENT[k] == n]
         if kids: node['children'] = kids
         nodes.append(node)
-    skin = dict(joints=list(range(len(NAMES))), skeleton=0, inverseBindMatrices=put(np.array([inv(world[n]).T.ravel() for n in NAMES]), 'MAT4', '<f4')); made, shifts = [], {(0, 0): 0}
-    def primitive(m, shift=(0, 0)):
+    skin = dict(joints=list(range(len(NAMES))), skeleton=0, inverseBindMatrices=put(np.array([inv(world[n]).T.ravel() for n in NAMES]), 'MAT4', '<f4')); made, shifts, had = [], {(0, 0): 0}, {}
+    def primitive(m):
         order = np.argsort(-m.weight, 1, kind='stable')[:, :4]; w = np.take_along_axis(m.weight, order, 1); b = np.floor(w * 255 + .5).astype(int); b[:, 0] += 255 - b.sum(1)
-        return dict(attributes=dict(POSITION=put(lay(m.co), 'VEC3', '<f4', True), NORMAL=put(lay(m.normal), 'VEC3', '<f4'), TEXCOORD_0=put(np.c_[m.uv[:, 0], 1 - m.uv[:, 1]], 'VEC2', '<f4'), JOINTS_0=put(np.where(b > 0, order, 0), 'VEC4', 'u1'), WEIGHTS_0=put(b, 'VEC4', 'u1', normalized=True)), indices=put(m.tri.ravel(), 'SCALAR', '<u2'), material=shifts.setdefault(shift, len(shifts)))
-    for name, m in meshes.items():          # what several choices have in common but for the paint is a piece by itself in each, and the same numbers stand in all of them: smaller.py lays them down once. Its material says where in the picture the paint of this one lies
-        alike = {}
+        return dict(attributes=dict(POSITION=put(lay(m.co), 'VEC3', '<f4', True), NORMAL=put(lay(m.normal), 'VEC3', '<f4'), TEXCOORD_0=put(np.c_[m.uv[:, 0], 1 - m.uv[:, 1]], 'VEC2', '<f4'), JOINTS_0=put(np.where(b > 0, order, 0), 'VEC4', 'u1'), WEIGHTS_0=put(b, 'VEC4', 'u1', normalized=True)), indices=put(m.tri.ravel(), 'SCALAR', '<u2'), material=0)
+    for name, m in meshes.items():          # what several choices have in common but for the paint is a piece by itself and stands here once, for all of them. The material of each says where in the picture its own paint lies
+        alike, prims = {}, []
         for p, q in zip(m.parts, m.pieces()) if any(p.twins for p in m.parts) else (): alike.setdefault((p.twins, p.shift), []).append(q)
-        prims = [primitive(Piece.of(alike[k]), k[1]) for k in sorted(alike, key=lambda k: len(k[0]))] or [primitive(m)]
+        for (twins, shift), all_ in sorted(alike.items(), key=lambda q: len(q[0][0])):
+            one = had.get(twins) or primitive(Piece.of(all_)); prims.append(dict(one, material=shifts.setdefault(shift, len(shifts))))
+            if twins: had[twins] = one
+        prims = prims or [primitive(m)]
         made.append(dict(name=name, primitives=prims)); nodes.append(dict(name=name, mesh=len(made) - 1, skin=0))
     kind, paint = webp(colour); webp_ = ['EXT_texture_webp'] * (kind == 'image/webp'); images = [dict(name=f'{material}-colour', mimeType=kind, bufferView=store(paint), extras=dict(quality=QUALITY)), dict(name=f'{material}-rough', mimeType='image/png', bufferView=store(png(rough)))]
     json_ = dict(asset=dict(version='2.0', generator='tools/models/men'), scene=0, scenes=[dict(nodes=[0] + list(range(len(NAMES), len(nodes))), **(dict(extras=extras) if extras else {}))], nodes=nodes, skins=[skin], meshes=made, materials=[dict(name=f'{material}_army', doubleSided=True, pbrMetallicRoughness=dict(baseColorTexture=dict(index=0, **moved), metallicRoughnessTexture=dict(index=1, **moved), metallicFactor=0)) for x, y in shifts for moved in [dict(extensions=dict(KHR_texture_transform=dict(offset=[x / SIZE, -y / SIZE]))) if x or y else {}]],
