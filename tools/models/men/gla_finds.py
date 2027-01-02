@@ -31,13 +31,13 @@ words = lambda table: {letter: (word, *(what for _, what, _ in all_)) for letter
 def with_(f, *a, **k): return lambda m: f(m, *a, **k)
 
 # ---------------------------------------------------------------- faces
-# Three forms of head are behind them all, and one cut of hair: in a file a form stands once, and each face that is painted on it costs little.
+# Two forms of head are behind them all, one with a full beard and one without, and one cut of hair: in a file a form stands once, and each face that is painted on it costs little.
 def in_daylight(make):
     """One looks at them from above, past hat and brow, and a face that lies in their shade is a dark spot. So none of that shade is painted on it, and beard and skin stand off from each other."""
     def face(m, *a, **k):
         first = len(m.parts); make(m, *a, **k); [repaint(p, lambda c: (setattr(c, 'open', np.maximum(c.open, .9)), setattr(c, 'col', np.clip(c.col * 1.10, 0, 1)))) for p in m.parts[first:]]
     return face
-BROAD, NARROW = dict(jaw=1.05, cheek=1.2, nose=1.12), dict(jaw=.93, cheek=1., nose=1.)
+SHAVEN = dict(jaw=.99, cheek=1.1, nose=1.06)          # one form for six: a broader jaw for some of them was less than a hundredth of a man's height, and cost a head more
 def crop_of(m, colour, tint=None, **k):
     """His hair, so thin that every cap and cloth has room over it."""
     return folk.hair(m, colour=colour, tint=tint, **{**dict(rim=(13.96, 13.95, 13.90, 13.56, 13.36, 13.12, 12.98, 12.94), thick=.55, high=-.10, parting=.28), **k})
@@ -45,23 +45,23 @@ GREY = rgb(112, 104, 98), rgb(150, 142, 132), rgb(196, 188, 174)
 @in_daylight
 def full_beard(m, colour=rgb(52, 42, 36), grey=None, tint=None, skin=None): mob.face(m, 'head', full=.85, mood=-.2, colour=colour, grey=grey, skin=skin); crop_of(m, colour if grey is None else grey[1], tint)
 @in_daylight
-def moustache(m, colour=rgb(44, 36, 32), skin=None): folk.somebody(m, **BROAD, shaven=.35, moustache=1., mood=0, hair=colour, skin_=skin); crop_of(m, colour)
+def moustache(m, colour=rgb(44, 36, 32), skin=None): folk.somebody(m, **SHAVEN, shaven=.35, moustache=1., mood=0, hair=colour, skin_=skin); crop_of(m, colour)
 @in_daylight
-def stubble(m, colour=rgb(58, 46, 40), skin=None): folk.somebody(m, **BROAD, shaven=1., age=.55, mood=-.2, hair=colour, skin_=skin); crop_of(m, colour, tint=rgb(120, 110, 102))
+def stubble(m, colour=rgb(58, 46, 40), skin=None): folk.somebody(m, **SHAVEN, shaven=1., age=.55, mood=-.2, hair=colour, skin_=skin); crop_of(m, colour, tint=rgb(120, 110, 102))
 @in_daylight
-def bald(m, skin=None): folk.somebody(m, **BROAD, age=.9, shaven=.25, moustache=.9, grey=rgb(176, 168, 156), hair=rgb(150, 142, 132), mood=.3, crop=14.9, skin_=skin)
+def bald(m, skin=None): folk.somebody(m, **SHAVEN, age=.9, shaven=.25, moustache=.9, grey=rgb(176, 168, 156), hair=rgb(150, 142, 132), mood=.3, crop=14.9, skin_=skin)
 @in_daylight
-def smooth(m, colour=rgb(40, 32, 30), skin=None): folk.somebody(m, **NARROW, shaven=.05, mood=.4, hair=colour, skin_=skin); crop_of(m, colour, tint=rgb(66, 52, 44))
+def smooth(m, colour=rgb(40, 32, 30), skin=None): folk.somebody(m, **SHAVEN, shaven=.05, mood=.4, hair=colour, skin_=skin); crop_of(m, colour, tint=rgb(66, 52, 44))
 @in_daylight
 def long_hair(m, colour=rgb(50, 38, 32), skin=None):
     """Hair down to his shoulders. Above it is as thin as everybody's, so that it comes out below cap and cloth."""
-    folk.somebody(m, **NARROW, shaven=.5, beard=.75, moustache=.8, mood=.2, hair=colour, skin_=skin); crop_of(m, colour); a = np.linspace(82, 278, 11); t = np.radians(a); ca, sa = np.cos(t), np.sin(t); g = np.random.default_rng(5).uniform(-.16, .16, 11); R = []
+    folk.somebody(m, **SHAVEN, shaven=.5, beard=.75, moustache=.8, mood=.2, hair=colour, skin_=skin); crop_of(m, colour); a = np.linspace(82, 278, 11); t = np.radians(a); ca, sa = np.cos(t), np.sin(t); g = np.random.default_rng(5).uniform(-.16, .16, 11); R = []
     for z, back, side in ((13.62, .90, .80), (13.30, 1.0, .90), (12.85, 1.0, .92), (12.35, .99, .90), (11.95, 1.02, .88)): R.append(np.stack([-.06 + ca * back, sa * side, z + (g + .22 * np.abs(sa)) * (z < 12.1)], 1))
     m.add('mane', np.array(R), chain(('chest',), ('neck', Z, 11.3, 12.2), ('head', Z, 12.1, 12.9)), lambda c: folk.strands(c, colour, rgb(84, 66, 52), 7, .03, .0, None, .8), loop=False, fine=1.1, inside=(0, 0, 12.8))
 @in_daylight
 def curls(m, colour=rgb(38, 31, 29), skin=None):
     """A thick head of curls. They stand out round his ears and his nape, and below a cap as well."""
-    folk.somebody(m, **NARROW, shaven=.45, mood=.3, hair=colour, skin_=skin); p = crop_of(m, colour, thick=1.1, parting=None, rim=(13.92, 13.90, 13.86, 13.42, 13.16, 12.92, 12.72, 12.66)); z = p.net[..., 2:]; p.net[..., :2] *= 1 + .05 * step(13.75, 13.45, z) * step(12.6, 12.9, z)
+    folk.somebody(m, **SHAVEN, shaven=.45, mood=.3, hair=colour, skin_=skin); p = crop_of(m, colour, thick=1.1, parting=None, rim=(13.92, 13.90, 13.86, 13.42, 13.16, 12.92, 12.72, 12.66)); z = p.net[..., 2:]; p.net[..., :2] *= 1 + .05 * step(13.75, 13.45, z) * step(12.6, 12.9, z)
     def paint(c): n = noise(c.P, 6.5, 3); l = noise(c.P, 11., 5); c.lay(c.all, colour, .9); c.H += .16 * (n - .5) + .07 * (l - .5); c.col = c.col * (.62 + .85 * n + .25 * (l - .5))[..., None]
     p.paint = paint
 
