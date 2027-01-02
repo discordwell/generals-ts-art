@@ -22,7 +22,7 @@ Each picture was read from the files of a bought copy of the games, made two or 
 | [4x-PBRify_RPLKSRd_V3](https://github.com/Kim2091/Kim2091-Models/releases/tag/4x-PBRify_RPLKSRd_V3), a net | Kim2091 | CC0 1.0 |
 | [4x-PBRify_UpscalerSPAN_Neutral](https://github.com/Kim2091/PBRify_Remix), a small net | Kim2091 | CC0 1.0 |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), its net realesr-general-wdn-x4v3 | Xintao Wang, Liangbin Xie, Chao Dong, Ying Shan | BSD 3-Clause |
-| [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), a net that paints; most of the buttons and portraits of the control bar were painted anew by it over the game's own | Black Forest Labs | Apache 2.0 |
+| [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), a net that paints; most of the buttons and portraits of the control bar were painted anew by it over the game's own, those of the soldiers over our own models | Black Forest Labs | Apache 2.0 |
 | The programs that drew some of the buttons of orders, powers and upgrades, without any point of the game's pictures | The authors of generals-ts | Their own; nothing of them is here |
 | The programs around them: `rust/artset`, `rust/enlarge`, `tools/art` of [generals-ts](https://github.com/discordwell/generals-ts) | The authors of generals-ts | GPL-3.0 |
 | [ImageMagick](https://imagemagick.org), with [libheif](https://github.com/strukturag/libheif) and an AV1 encoder, which wrote the files | Their authors | Their own; nothing of them is here |
